@@ -11,8 +11,8 @@ async function get(url, json) {
 }
 
 async function post(job, body) {
-  // allowed_mentions: nothing from an external feed can ping anyone
-  const payload = { username: 'Rug Pull Rick', allowed_mentions: { parse: [] }, ...body };
+  // allowed_mentions: nothing from an external feed can ping anyone. Name and icon come from the webhook itself in Discord.
+  const payload = { allowed_mentions: { parse: [] }, ...body };
   if (process.env.DRY) return console.log(JSON.stringify(payload, null, 1));
   if (!HOOK[job]) throw new Error(`missing webhook secret for ${job}`);
   const r = await fetch(HOOK[job], { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
