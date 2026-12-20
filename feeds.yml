@@ -1,0 +1,46 @@
+name: feeds
+on:
+  schedule:
+    - cron: '*/15 * * * *'   # news
+    - cron: '0 12 * * 1'     # calendar: Monday
+    - cron: '15 21 * * 1-5'  # movers: after the US close
+    - cron: '0 13 * * *'     # polymarket: daily
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'news, calendar, movers or polymarket'
+        default: news
+permissions:
+  contents: write
+concurrency: feeds
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run job
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          INPUT_JOB: ${{ inputs.job }}
+          WH_NEWS: ${{ secrets.WH_NEWS }}
+          WH_CALENDAR: ${{ secrets.WH_CALENDAR }}
+          WH_MOVERS: ${{ secrets.WH_MOVERS }}
+          WH_POLYMARKET: ${{ secrets.WH_POLYMARKET }}
+        run: |
+          case "$SCHEDULE" in
+            '*/15 * * * *') JOB=news ;;
+            '0 12 * * 1') JOB=calendar ;;
+            '15 21 * * 1-5') JOB=movers ;;
+            '0 13 * * *') JOB=polymarket ;;
+            *) JOB="$INPUT_JOB" ;;
+          esac
+          node feeds.js "$JOB"
+      - name: Save news state
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add state.json || true
+          git diff --cached --quiet || (git commit -m "update state" && git push)
