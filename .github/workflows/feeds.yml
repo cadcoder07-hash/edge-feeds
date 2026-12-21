@@ -1,21 +1,32 @@
 name: feeds
+# Cron is UTC and best-effort (GitHub can delay runs by several minutes). Times assume US Eastern standard time;
+# movers is 21:15 UTC = 4:15pm EST, so in summer (EDT) it lands at 5:15pm ET - change to '15 20' in March.
+# health is not run here: it reads feeds.log, which only exists on the PC.
 on:
   schedule:
-    - cron: '*/15 * * * *'   # news
-    - cron: '0 12 * * 1'     # calendar: Monday
-    - cron: '15 21 * * 1-5'  # movers: after the US close
-    - cron: '0 13 * * *'     # polymarket: daily
+    - cron: '2,17,32,47 * * * *'   # news
+    - cron: '9,39 * * * *'         # fed
+    - cron: '5 12 * * 1'           # calendar, Monday
+    - cron: '35 12 * * 1'          # earnings, Monday
+    - cron: '5 13 * * *'           # polymarket
+    - cron: '35 13 * * *'          # kalshi
+    - cron: '5 14 * * *'           # mispriced
+    - cron: '35 14 * * *'          # crypto
+    - cron: '15 21 * * 1-5'        # movers, after the US close
   workflow_dispatch:
     inputs:
       job:
-        description: 'news, calendar, movers or polymarket'
+        description: 'news, fed, calendar, earnings, polymarket, kalshi, mispriced, crypto or movers'
         default: news
 permissions:
   contents: write
-concurrency: feeds
+concurrency:
+  group: feeds-${{ github.event.schedule || inputs.job }}
+  cancel-in-progress: false
 jobs:
   run:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,21 +37,34 @@ jobs:
           SCHEDULE: ${{ github.event.schedule }}
           INPUT_JOB: ${{ inputs.job }}
           WH_NEWS: ${{ secrets.WH_NEWS }}
+          WH_FED: ${{ secrets.WH_FED }}
           WH_CALENDAR: ${{ secrets.WH_CALENDAR }}
-          WH_MOVERS: ${{ secrets.WH_MOVERS }}
+          WH_EARNINGS: ${{ secrets.WH_EARNINGS }}
           WH_POLYMARKET: ${{ secrets.WH_POLYMARKET }}
+          WH_KALSHI: ${{ secrets.WH_KALSHI }}
+          WH_MISPRICED: ${{ secrets.WH_MISPRICED }}
+          WH_CRYPTO: ${{ secrets.WH_CRYPTO }}
+          WH_MOVERS: ${{ secrets.WH_MOVERS }}
         run: |
           case "$SCHEDULE" in
-            '*/15 * * * *') JOB=news ;;
-            '0 12 * * 1') JOB=calendar ;;
+            '2,17,32,47 * * * *') JOB=news ;;
+            '9,39 * * * *') JOB=fed ;;
+            '5 12 * * 1') JOB=calendar ;;
+            '35 12 * * 1') JOB=earnings ;;
+            '5 13 * * *') JOB=polymarket ;;
+            '35 13 * * *') JOB=kalshi ;;
+            '5 14 * * *') JOB=mispriced ;;
+            '35 14 * * *') JOB=crypto ;;
             '15 21 * * 1-5') JOB=movers ;;
-            '0 13 * * *') JOB=polymarket ;;
             *) JOB="$INPUT_JOB" ;;
           esac
           node feeds.js "$JOB"
-      - name: Save news state
+      - name: Save dedup state
         run: |
           git config user.name github-actions
           git config user.email github-actions@users.noreply.github.com
-          git add state.json || true
-          git diff --cached --quiet || (git commit -m "update state" && git push)
+          git add state.json state-fed.json || true
+          git diff --cached --quiet && exit 0
+          git commit -m "update state"
+          for i in 1 2 3; do git pull --rebase -X theirs && git push && exit 0; sleep 5; done
+          exit 1
