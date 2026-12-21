@@ -1,11 +1,18 @@
-// Posts market feeds to Discord webhooks. Usage: node feeds.js news|calendar|movers|polymarket   (DRY=1 prints instead of posting)
-// Needs Node 18+ (built-in fetch). No dependencies. Webhook URLs come from env vars WH_NEWS, WH_CALENDAR, WH_MOVERS, WH_POLYMARKET.
+// Posts market feeds to Discord webhooks. Usage: node feeds.js <job>   (jobs are listed at the bottom; DRY=1 prints instead of posting)
+// Needs Node 18+ (built-in fetch). No dependencies. Webhook URLs come from env vars WH_<JOB> (e.g. WH_NEWS) or a local webhooks.env file.
 const fs = require('fs');
 const UA = { 'User-Agent': 'Mozilla/5.0' };
-const HOOK = { news: process.env.WH_NEWS, calendar: process.env.WH_CALENDAR, movers: process.env.WH_MOVERS, polymarket: process.env.WH_POLYMARKET };
+// Local runs: read webhook URLs from webhooks.env in the working folder (GitHub passes them as env vars instead).
+if (fs.existsSync('webhooks.env')) for (const l of fs.readFileSync('webhooks.env', 'utf8').split(/\r?\n/)) {
+  const m = l.match(/^\s*(WH_[A-Z]+)\s*=\s*(\S+)\s*$/);
+  if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
+}
+const HOOK = { news: process.env.WH_NEWS, calendar: process.env.WH_CALENDAR, movers: process.env.WH_MOVERS, polymarket: process.env.WH_POLYMARKET, kalshi: process.env.WH_KALSHI,
+  earnings: process.env.WH_EARNINGS, fed: process.env.WH_FED, mispriced: process.env.WH_MISPRICED,
+  crypto: process.env.WH_CRYPTO, health: process.env.WH_HEALTH };
 
 async function get(url, json) {
-  const r = await fetch(url, { headers: UA });
+  const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(30000) }); // a hung request must not hang the scheduled task
   if (!r.ok) throw new Error(`${url} -> ${r.status}`);
   return json ? r.json() : r.text();
 }
@@ -15,11 +22,12 @@ async function post(job, body) {
   const payload = { allowed_mentions: { parse: [] }, ...body };
   if (process.env.DRY) return console.log(JSON.stringify(payload, null, 1));
   if (!HOOK[job]) throw new Error(`missing webhook secret for ${job}`);
-  const r = await fetch(HOOK[job], { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const r = await fetch(HOOK[job], { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(30000) });
   if (!r.ok) throw new Error(`webhook ${r.status} ${await r.text()}`);
 }
 
-const dec = s => s.replace(/<!\[CDATA\[|\]\]>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
+const dec = s => s.replace(/<!\[CDATA\[|\]\]>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+  .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).trim();
 const tag = (x, t) => { const m = x.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)); return m ? dec(m[1]) : ''; };
 const clean = s => s.replace(/[\[\]]/g, '');
 
@@ -91,7 +99,133 @@ async function polymarket() {
     footer: { text: 'Odds are market prices, not predictions we endorse · Not financial advice' } }] });
 }
 
-const jobs = { news, calendar, movers, polymarket };
+// ---- kalshi: busiest open non-sports markets that are not already decided ----
+async function kalshi() {
+  // 10 pages x 200 events is the cap, so this is best-effort: very quiet or very new markets can be missed
+  const events = [];
+  let cursor = '';
+  for (let page = 0; page < 10; page++) {
+    const url = `https://api.elections.kalshi.com/trade-api/v2/events?status=open&with_nested_markets=true&limit=200${cursor ? '&cursor=' + cursor : ''}`;
+    let j;
+    try { j = await get(url, true); } catch { await new Promise(r => setTimeout(r, 5000)); j = await get(url, true); } // rate limit: wait once, retry
+    events.push(...j.events);
+    await new Promise(r => setTimeout(r, 800)); // be gentle, the API returns 429 when hammered
+    cursor = j.cursor;
+    if (!cursor) break;
+  }
+  const rows = events
+    .filter(e => !/sports|entertainment/i.test(e.category || ''))
+    .flatMap(e => (e.markets || []).map(m => ({ m, e })))
+    .map(x => ({ ...x, vol: parseFloat(x.m.volume_24h_fp || 0), p: parseFloat(x.m.last_price_dollars || 0) }))
+    .filter(x => x.vol > 0 && x.p >= 0.05 && x.p <= 0.95) // skip near-certain markets
+    .sort((a, b) => b.vol - a.vol)
+    .slice(0, 6)
+    .map(({ m, e, vol, p }) => `**[${clean(m.title)}](https://kalshi.com/markets/${(e.series_ticker || e.event_ticker).toLowerCase()})**\nYes ${(p * 100).toFixed(0)}% · 24h volume ${Math.round(vol).toLocaleString('en-US')} contracts · ${e.category}`);
+  await post('kalshi', { embeds: [{ title: '🏛️ Kalshi: busiest open markets today', description: rows.join('\n\n') || 'Nothing to show.', color: 0x14b8a6,
+    footer: { text: 'Odds are market prices, not predictions we endorse · Sports excluded · Not financial advice' } }] });
+}
+
+// ---- earnings: big companies reporting over the next 5 weekdays (Nasdaq calendar) ----
+async function earnings() {
+  const out = [];
+  const d = new Date();
+  while (out.length < 5) {
+    if (![0, 6].includes(d.getUTCDay())) out.push(d.toISOString().slice(0, 10));
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  const label = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const when = { 'time-pre-market': 'before open', 'time-after-hours': 'after close' };
+  const blocks = [];
+  for (const day of out) {
+    const rows = ((await get(`https://api.nasdaq.com/api/calendar/earnings?date=${day}`, true)).data?.rows || [])
+      .map(r => ({ ...r, cap: Number(String(r.marketCap).replace(/[$,]/g, '')) || 0 }))
+      .filter(r => r.cap >= 20e9).sort((a, b) => b.cap - a.cap).slice(0, 8);
+    if (rows.length) blocks.push(`**${label.format(new Date(day + 'T12:00:00Z'))}**\n` + rows.map(r =>
+      `**${r.symbol}** · ${clean(r.name)} · ${when[r.time] || 'time n/a'}${r.epsForecast ? ` · EPS est ${r.epsForecast}` : ''}`).join('\n'));
+    await new Promise(r => setTimeout(r, 500));
+  }
+  await post('earnings', { embeds: [{ title: '🗓️ Earnings this week (market cap over $20B)', description: (blocks.join('\n\n') || 'No large-cap earnings in the next 5 trading days.').slice(0, 4000), color: 0xf97316,
+    footer: { text: 'Data: Nasdaq · Dates and estimates can change · Not financial advice' } }] });
+}
+
+// ---- fed: new Federal Reserve press releases, deduped through state.json ----
+async function fed() {
+  // own file, so the news job and this one can never overwrite each other's list
+  const state = fs.existsSync('state-fed.json') ? JSON.parse(fs.readFileSync('state-fed.json', 'utf8')) : {};
+  const seen = state.fed || [];
+  const items = (await get('https://www.federalreserve.gov/feeds/press_all.xml')).split('<item>').slice(1)
+    .map(it => ({ link: tag(it, 'link'), title: tag(it, 'title'), t: Date.parse(tag(it, 'pubDate')) || 0 })).filter(i => i.link && i.title);
+  const fresh = items.filter(i => !seen.includes(i.link));
+  const send = fresh.slice(0, seen.length ? 5 : 2); // first run: just two, so the channel isn't flooded
+  if (send.length) await post('fed', { flags: 4, content: send.map(i => `🏦 **[${clean(i.title)}](${i.link})** · Federal Reserve`).join('\n') });
+  state.fed = [...fresh.map(i => i.link), ...seen].slice(0, 200);
+  if (!process.env.DRY) fs.writeFileSync('state-fed.json', JSON.stringify(state));
+}
+
+// ---- mispriced: Polymarket markets whose odds moved most in 24h (non-sports, still undecided, real volume) ----
+async function mispriced() {
+  const ms = await get('https://gamma-api.polymarket.com/markets?active=true&closed=false&order=volume24hr&ascending=false&limit=300', true);
+  const rows = [];
+  for (const m of ms) {
+    let p, o;
+    try { p = JSON.parse(m.outcomePrices).map(Number); o = JSON.parse(m.outcomes); } catch { continue; }
+    const ch = Number(m.oneDayPriceChange);
+    if (!(m.volume24hr >= 20000) || !(Math.abs(ch) >= 0.05) || !(p[0] >= 0.05 && p[0] <= 0.95)) continue;
+    if (/\bvs\.?\s|\bwin on \d{4}-|\bspread:|\bo\/u\b|exact score/i.test(m.question)) continue;
+    rows.push({ ch, text: `**[${clean(m.question)}](https://polymarket.com/market/${m.slug})**\n${o[0]} ${(p[0] * 100).toFixed(0)}% (${ch > 0 ? '▲ +' : '▼ −'}${Math.abs(ch * 100).toFixed(0)} pts in 24h) · 24h volume $${Math.round(m.volume24hr).toLocaleString('en-US')}` });
+  }
+  rows.sort((a, b) => Math.abs(b.ch) - Math.abs(a.ch));
+  await post('mispriced', { embeds: [{ title: '🔥 Prediction markets: biggest 24h moves', description: rows.slice(0, 6).map(r => r.text).join('\n\n') || 'No big moves on busy markets today.', color: 0xef4444,
+    footer: { text: 'Big moves can be news, or can be thin liquidity · Polymarket · Not financial advice' } }] });
+}
+
+// ---- crypto: BTC/ETH/SOL prices, Fear and Greed index, biggest DeFi protocols by TVL ----
+async function crypto() {
+  const px = await get('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd&include_24hr_change=true', true);
+  const fng = (await get('https://api.alternative.me/fng/?limit=2', true)).data;
+  const defi = (await get('https://api.llama.fi/protocols', true)).filter(p => p.category !== 'CEX' && p.tvl > 0).sort((a, b) => b.tvl - a.tvl).slice(0, 5);
+  const pct = n => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toFixed(1)}%`;
+  const usd = n => '$' + (n >= 1000 ? Math.round(n).toLocaleString('en-US') : n.toFixed(2));
+  const coin = (id, sym) => `**${sym}** · ${usd(px[id].usd)} (${pct(px[id].usd_24h_change)} 24h)`;
+  const v = Number(fng[0].value);
+  await post('crypto', { embeds: [{ title: '🪙 Crypto pulse', color: 0xf7931a,
+    fields: [
+      { name: 'Prices', value: [coin('bitcoin', 'BTC'), coin('ethereum', 'ETH'), coin('solana', 'SOL')].join('\n') },
+      { name: 'Fear & Greed', value: `**${v}** · ${fng[0].value_classification} (yesterday ${fng[1].value}, ${fng[1].value_classification})` },
+      { name: 'Biggest DeFi protocols by value locked', value: defi.map(p => `**${p.name}** · ${p.category} · $${(p.tvl / 1e9).toFixed(1)}B${p.change_1d != null ? ` (${pct(p.change_1d)} 24h)` : ''}`).join('\n') },
+    ],
+    footer: { text: 'Data: CoinGecko, alternative.me, DefiLlama · Not financial advice' } }] });
+}
+
+// ---- health: reads feeds.log and reports which feeds are stale or failing (posts to the mod channel) ----
+const MAX_HOURS = { news: 3, fed: 3, polymarket: 30, kalshi: 30, mispriced: 30, crypto: 30, movers: 80, calendar: 192, earnings: 192 };
+async function health() {
+  const events = {};
+  for (const l of fs.existsSync('feeds.log') ? fs.readFileSync('feeds.log', 'utf8').split(/\r?\n/) : []) {
+    const m = l.match(/^\[(\d{4}-\d\d-\d\dT[\d:.]+Z)\] (\w+) (ok|FAILED.*)$/);
+    if (!m || !MAX_HOURS[m[2]]) continue;
+    const e = (events[m[2]] ??= { ok: 0, bad: 0, msg: '' }), t = Date.parse(m[1]);
+    if (m[3] === 'ok') e.ok = Math.max(e.ok, t); else if (t > e.bad) { e.bad = t; e.msg = m[3].replace(/^FAILED\s*/, '').slice(0, 80); }
+  }
+  const stateFile = 'health.json', now = Date.now();
+  const first = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')).first : now; // grace period: don't flag jobs that never ran before monitoring began
+  if (!process.env.DRY && !fs.existsSync(stateFile)) fs.writeFileSync(stateFile, JSON.stringify({ first }));
+  const ago = t => { const h = (now - t) / 36e5; return h < 1 ? `${Math.round(h * 60)} min ago` : h < 48 ? `${Math.round(h)} h ago` : `${Math.round(h / 24)} days ago`; };
+  let bad = 0;
+  const lines = Object.entries(MAX_HOURS).map(([job, max]) => {
+    const e = events[job] || { ok: 0, bad: 0, msg: '' };
+    if (e.bad > e.ok) { bad++; return `🔴 **${job}** · last run failed ${ago(e.bad)}: ${e.msg}`; }
+    if (e.ok && now - e.ok > max * 36e5) { bad++; return `🔴 **${job}** · no success since ${ago(e.ok)} (expected every ${max} h or less)`; }
+    if (!e.ok) return now - first > max * 36e5 ? (bad++, `🔴 **${job}** · no successful run recorded`) : `⚪ **${job}** · waiting for its first run`;
+    return `🟢 **${job}** · ${ago(e.ok)}`;
+  });
+  await post('health', { embeds: [{ title: bad ? `🩺 Feed health: ${bad} problem${bad > 1 ? 's' : ''}` : '🩺 Feed health: all good', description: lines.join('\n'), color: bad ? 0xef4444 : 0x22c55e,
+    footer: { text: 'Based on the log on the PC that runs the feeds. If this stops posting, that PC is off or asleep.' } }] });
+}
+
+const jobs = { news, calendar, movers, polymarket, kalshi, earnings, fed, mispriced, crypto, health };
 const job = process.argv[2];
-if (!jobs[job]) { console.error('usage: node feeds.js news|calendar|movers|polymarket'); process.exit(2); }
-jobs[job]().catch(e => { console.error(e.message); process.exit(1); });
+if (!jobs[job]) { console.error('usage: node feeds.js ' + Object.keys(jobs).join('|')); process.exit(2); }
+// One status line per run in feeds.log (headless scheduled runs have no console). shortcut: log never rotates, delete it if it grows.
+const note = s => { if (!process.env.DRY) try { fs.appendFileSync('feeds.log', `[${new Date().toISOString()}] ${job} ${s.replace(/https?:\/\/\S+/g, '<url>')}\n`); } catch {} };
+jobs[job]().then(() => note('ok')).catch(e => { console.error(e.message); note('FAILED ' + e.message); process.exit(1); });
