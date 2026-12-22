@@ -29,6 +29,7 @@ jobs:
         run: |
           git config user.name "poster"
           git config user.email "poster@users.noreply.github.com"
+          [ -f state-posts.json ] || exit 0
           git add state-posts.json
           git diff --cached --quiet && exit 0
           git commit -m "poster state"
