@@ -228,8 +228,8 @@ const job = process.argv[2];
 if (!jobs[job]) { console.error('usage: node feeds.js ' + Object.keys(jobs).join('|')); process.exit(2); }
 // One status line per run in feeds.log (headless scheduled runs have no console). shortcut: log never rotates, delete it if it grows.
 const note = s => { if (!process.env.DRY) try { fs.appendFileSync('feeds.log', `[${new Date().toISOString()}] ${job} ${s.replace(/https?:\/\/\S+/g, '<url>')}\n`); } catch {} };
-// Daily feeds have backup cron slots (GitHub drops some schedules): a scheduled run skips if the job already posted today (UTC). Manual runs always post.
-const DAILY = ['movers', 'polymarket', 'kalshi', 'mispriced', 'crypto', 'calendar', 'earnings'], today = new Date().toISOString().slice(0, 10);
+// Daily feeds have backup cron slots (GitHub drops some schedules): a scheduled run skips if the job already posted today (US Eastern date). Manual runs always post.
+const DAILY = ['movers', 'polymarket', 'kalshi', 'mispriced', 'crypto', 'calendar', 'earnings'], today = new Date(Date.now() - 5 * 36e5).toISOString().slice(0, 10); // US Eastern date (fixed UTC-5; all slots fall well inside one such day)
 const dailyFile = 'state-daily.json', daily = fs.existsSync(dailyFile) ? JSON.parse(fs.readFileSync(dailyFile, 'utf8')) : {};
 if (DAILY.includes(job) && process.env.GITHUB_EVENT_NAME === 'schedule' && daily[job] === today) { note('skipped (already posted today)'); process.exit(0); }
 jobs[job]().then(() => { if (DAILY.includes(job) && process.env.GITHUB_ACTIONS && !process.env.DRY) fs.writeFileSync(dailyFile, JSON.stringify({ ...daily, [job]: today })); note('ok'); }).catch(e => { console.error(e.message); note('FAILED ' + e.message); process.exit(1); });
