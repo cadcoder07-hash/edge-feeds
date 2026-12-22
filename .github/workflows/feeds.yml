@@ -21,10 +21,19 @@ on:
     - cron: '35 16 * * *'          # kalshi backup
     - cron: '5 17 * * *'           # mispriced backup
     - cron: '35 17 * * *'          # crypto backup
+    # Engagement posts for the chat channel (feeds.js skips a backup if the job already posted today)
+    - cron: '45 13 * * 1-5'        # daily prompt, weekdays
+    - cron: '45 15 * * 1-5'        # daily prompt backup
+    - cron: '0 16 * * 0,6'         # daily prompt, weekends
+    - cron: '0 18 * * 0,6'         # daily prompt weekend backup
+    - cron: '0 17 * * 2,4'         # poll, Tue and Thu
+    - cron: '0 19 * * 2,4'         # poll backup
+    - cron: '35 21 * * 5'          # Friday wrap-up
+    - cron: '35 22 * * 5'          # wrap-up backup
   workflow_dispatch:
     inputs:
       job:
-        description: 'news, fed, calendar, earnings, polymarket, kalshi, mispriced, crypto or movers'
+        description: 'news, fed, calendar, earnings, polymarket, kalshi, mispriced, crypto, movers, prompt, poll or wrapup'
         default: news
 permissions:
   contents: write
@@ -53,6 +62,7 @@ jobs:
           WH_MISPRICED: ${{ secrets.WH_MISPRICED }}
           WH_CRYPTO: ${{ secrets.WH_CRYPTO }}
           WH_MOVERS: ${{ secrets.WH_MOVERS }}
+          WH_ENGAGE: ${{ secrets.WH_ENGAGE }}
         run: |
           case "$SCHEDULE" in
             '2,17,32,47 * * * *') JOB=news ;;
@@ -64,6 +74,9 @@ jobs:
             '5 14 * * *'|'5 17 * * *') JOB=mispriced ;;
             '35 14 * * *'|'35 17 * * *') JOB=crypto ;;
             '15 21 * * 1-5'|'45 21 * * 1-5') JOB=movers ;;
+            '45 13 * * 1-5'|'45 15 * * 1-5'|'0 16 * * 0,6'|'0 18 * * 0,6') JOB=prompt ;;
+            '0 17 * * 2,4'|'0 19 * * 2,4') JOB=poll ;;
+            '35 21 * * 5'|'35 22 * * 5') JOB=wrapup ;;
             *) JOB="$INPUT_JOB" ;;
           esac
           node feeds.js "$JOB"
