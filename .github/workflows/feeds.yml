@@ -1,91 +1,92 @@
 name: feeds
-# Cron is UTC and best-effort (GitHub can delay runs by several minutes). Times assume US Eastern standard time;
-# movers is 21:15 UTC = 4:15pm EST, so in summer (EDT) it lands at 5:15pm ET - change to '15 20' in March.
-# health is not run here: it reads feeds.log, which only exists on the PC.
+# Cron is UTC and best-effort (Gi tHub can delay runs by several minutes). Time s assume US Eastern standard time;
+# movers i s 21:15 UTC = 4:15pm EST, so in summer (EDT)  it lands at 5:15pm ET - change to '15 20' in  March.
+# health is not run here: it reads fee ds.log, which only exists on the PC.
 on:
-  schedule:
-    - cron: '2,17,32,47 * * * *'   # news
-    - cron: '9,39 * * * *'         # fed
-    - cron: '5 12 * * 1'           # calendar, Monday
-    - cron: '35 12 * * 1'          # earnings, Monday
-    - cron: '5 13 * * *'           # polymarket
-    - cron: '35 13 * * *'          # kalshi
-    - cron: '5 14 * * *'           # mispriced
-    - cron: '35 14 * * *'          # crypto
-    - cron: '15 21 * * 1-5'        # movers, after the US close
-    # Backup slots for the daily feeds: feeds.js skips them if the job already posted today
-    - cron: '45 21 * * 1-5'        # movers backup
-    - cron: '5 15 * * 1'           # calendar backup
-    - cron: '35 15 * * 1'          # earnings backup
-    - cron: '5 16 * * *'           # polymarket backup
-    - cron: '35 16 * * *'          # kalshi backup
-    - cron: '5 17 * * *'           # mispriced backup
-    - cron: '35 17 * * *'          # crypto backup
-    # Engagement posts for the chat channel (feeds.js skips a backup if the job already posted today)
-    - cron: '45 13 * * 1-5'        # daily prompt, weekdays
-    - cron: '45 15 * * 1-5'        # daily prompt backup
-    - cron: '0 16 * * 0,6'         # daily prompt, weekends
-    - cron: '0 18 * * 0,6'         # daily prompt weekend backup
-    - cron: '0 17 * * 2,4'         # poll, Tue and Thu
-    - cron: '0 19 * * 2,4'         # poll backup
-    - cron: '35 21 * * 5'          # Friday wrap-up
-    - cron: '35 22 * * 5'          # wrap-up backup
+  sc hedule:
+    - cron: '2,17,32,47 * * * *'   #  news
+    - cron: '9,39 * * * *'         # fed 
+    - cron: '5 12 * * 1'           # calenda r, Monday
+    - cron: '35 12 * * 1'           # earnings, Monday
+    - cron: '5 13 * * *'            # polymarket
+    - cron: '35 13 * *  *'          # kalshi
+    - cron: '5 14 * * *'            # mispriced
+    - cron: '35 14 * *  *'          # crypto
+    - cron: '15 21 * *  1-5'        # movers, after the US close
+     # Backup slots for the daily feeds: feeds.js  skips them if the job already posted today
+     - cron: '45 21 * * 1-5'        # movers bac kup
+    - cron: '5 15 * * 1'           # cale ndar backup
+    - cron: '35 15 * * 1'           # earnings backup
+    - cron: '5 16 * * *'            # polymarket backup
+    - cron: '35  16 * * *'          # kalshi backup
+    - cro n: '5 17 * * *'           # mispriced backup
+     - cron: '35 17 * * *'          # crypto b ackup
+    # Engagement posts for the chat cha nnel (feeds.js skips a backup if the job alre ady posted today)
+    - cron: '45 13 * * 1-5'         # daily prompt, weekdays
+    - cron:  '45 15 * * 1-5'        # daily prompt backup
+     - cron: '0 16 * * 0,6'         # daily pr ompt, weekends
+    - cron: '0 18 * * 0,6'          # daily prompt weekend backup
+    - cron : '0 17 * * 2,4'         # poll, Tue and Thu
+     - cron: '0 19 * * 2,4'         # poll bac kup
+    - cron: '35 21 * * 5'          # Frid ay wrap-up
+    - cron: '35 22 * * 5'           # wrap-up backup
   workflow_dispatch:
-    inputs:
+    in puts:
       job:
-        description: 'news, fed, calendar, earnings, polymarket, kalshi, mispriced, crypto, movers, prompt, poll or wrapup'
+        description: 'news,  fed, calendar, earnings, polymarket, kalshi,  mispriced, crypto, movers, prompt, poll or wr apup'
         default: news
 permissions:
-  contents: write
+  co ntents: write
 concurrency:
-  group: feeds-${{ github.event.schedule || inputs.job }}
-  cancel-in-progress: false
+  group: feeds-${{  github.event.schedule || inputs.job }}
+  can cel-in-progress: false
 jobs:
   run:
-    runs-on: ubuntu-latest
+    runs- on: ubuntu-latest
     timeout-minutes: 8
-    steps:
+     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
+       - uses: actions/setup-node@v4
+        with: 
           node-version: 22
-      - name: Run job
+      - name: Run  job
         env:
-          SCHEDULE: ${{ github.event.schedule }}
-          INPUT_JOB: ${{ inputs.job }}
-          WH_NEWS: ${{ secrets.WH_NEWS }}
-          WH_FED: ${{ secrets.WH_FED }}
-          WH_CALENDAR: ${{ secrets.WH_CALENDAR }}
-          WH_EARNINGS: ${{ secrets.WH_EARNINGS }}
-          WH_POLYMARKET: ${{ secrets.WH_POLYMARKET }}
-          WH_KALSHI: ${{ secrets.WH_KALSHI }}
-          WH_MISPRICED: ${{ secrets.WH_MISPRICED }}
-          WH_CRYPTO: ${{ secrets.WH_CRYPTO }}
-          WH_MOVERS: ${{ secrets.WH_MOVERS }}
-          WH_ENGAGE: ${{ secrets.WH_ENGAGE }}
-        run: |
+          SCHEDULE: ${{ git hub.event.schedule }}
+          INPUT_JOB: ${ { inputs.job }}
+          WH_NEWS: ${{ secret s.WH_NEWS }}
+          WH_FED: ${{ secrets.WH _FED }}
+          WH_CALENDAR: ${{ secrets.WH _CALENDAR }}
+          WH_EARNINGS: ${{ secre ts.WH_EARNINGS }}
+          WH_POLYMARKET: ${ { secrets.WH_POLYMARKET }}
+          WH_KALSH I: ${{ secrets.WH_KALSHI }}
+          WH_MISP RICED: ${{ secrets.WH_MISPRICED }}
+           WH_CRYPTO: ${{ secrets.WH_CRYPTO }}
+           WH_MOVERS: ${{ secrets.WH_MOVERS }}
+           WH_ENGAGE: ${{ secrets.WH_ENGAGE }}
+         run: |
           case "$SCHEDULE" in
-            '2,17,32,47 * * * *') JOB=news ;;
-            '9,39 * * * *') JOB=fed ;;
-            '5 12 * * 1'|'5 15 * * 1') JOB=calendar ;;
-            '35 12 * * 1'|'35 15 * * 1') JOB=earnings ;;
-            '5 13 * * *'|'5 16 * * *') JOB=polymarket ;;
-            '35 13 * * *'|'35 16 * * *') JOB=kalshi ;;
-            '5 14 * * *'|'5 17 * * *') JOB=mispriced ;;
-            '35 14 * * *'|'35 17 * * *') JOB=crypto ;;
-            '15 21 * * 1-5'|'45 21 * * 1-5') JOB=movers ;;
-            '45 13 * * 1-5'|'45 15 * * 1-5'|'0 16 * * 0,6'|'0 18 * * 0,6') JOB=prompt ;;
-            '0 17 * * 2,4'|'0 19 * * 2,4') JOB=poll ;;
-            '35 21 * * 5'|'35 22 * * 5') JOB=wrapup ;;
-            *) JOB="$INPUT_JOB" ;;
-          esac
+             '2,17,32,47 * * * *') JOB=news ;;
+             '9,39 * * * *') JOB=fed ;;
+             '5 12 * * 1'|'5 15 * * 1') JOB=calendar ;;
+             '35 12 * * 1'|'35 15 * * 1') JOB=ea rnings ;;
+            '5 13 * * *'|'5 16 * *  *') JOB=polymarket ;;
+            '35 13 * *  *'|'35 16 * * *') JOB=kalshi ;;
+            ' 5 14 * * *'|'5 17 * * *') JOB=mispriced ;;
+             '35 14 * * *'|'35 17 * * *') JOB=cr ypto ;;
+            '15 21 * * 1-5'|'45 21 *  * 1-5') JOB=movers ;;
+            '45 13 * *  1-5'|'45 15 * * 1-5'|'0 16 * * 0,6'|'0 18 * *  0,6') JOB=prompt ;;
+            '0 17 * * 2, 4'|'0 19 * * 2,4') JOB=poll ;;
+            '3 5 21 * * 5'|'35 22 * * 5') JOB=wrapup ;;
+             *) JOB="$INPUT_JOB" ;;
+          esac 
           node feeds.js "$JOB"
-      - name: Save dedup state
+      - name:  Save dedup state
         run: |
-          git config user.name github-actions
-          git config user.email github-actions@users.noreply.github.com
-          git add state.json state-fed.json state-daily.json || true
-          git diff --cached --quiet && exit 0
-          git commit -m "update state"
-          for i in 1 2 3; do git pull --rebase -X theirs && git push && exit 0; sleep 5; done
-          exit 1
+          gi t config user.name github-actions
+          g it config user.email github-actions@users.nor eply.github.com
+          git add state.json  state-fed.json state-daily.json || true
+           git diff --cached --quiet && exit 0
+           git commit -m "update state"
+           for i in 1 2 3; do git pull --rebase -X their s && git push && exit 0; sleep 5; done
+           exit 1
+ 
