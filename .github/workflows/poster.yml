@@ -1,0 +1,36 @@
+name: poster
+on:
+  schedule:
+    - cron: '0 15 * * *'   # 10 AM Eastern
+    - cron: '0 18 * * *'   # backup; skipped if already posted today
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: poster
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Post
+        env:
+          X_API_KEY: ${{ secrets.X_API_KEY }}
+          X_API_SECRET: ${{ secrets.X_API_SECRET }}
+          X_ACCESS_TOKEN: ${{ secrets.X_ACCESS_TOKEN }}
+          X_ACCESS_SECRET: ${{ secrets.X_ACCESS_SECRET }}
+          BSKY_HANDLE: ${{ secrets.BSKY_HANDLE }}
+          BSKY_APP_PASSWORD: ${{ secrets.BSKY_APP_PASSWORD }}
+        run: node poster.js
+      - name: Save state
+        if: always()
+        run: |
+          git config user.name "poster"
+          git config user.email "poster@users.noreply.github.com"
+          git add state-posts.json
+          git diff --cached --quiet && exit 0
+          git commit -m "poster state"
+          for i in 1 2 3; do git pull --rebase -q && git push -q && exit 0; sleep 5; done
+          exit 1
