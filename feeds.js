@@ -10,7 +10,7 @@ if (fs.existsSync('webhooks.env')) for (const l of fs.readFileSync('webhooks.env
 const HOOK = { news: process.env.WH_NEWS, calendar: process.env.WH_CALENDAR, movers: process.env.WH_MOVERS, polymarket: process.env.WH_POLYMARKET, kalshi: process.env.WH_KALSHI,
   earnings: process.env.WH_EARNINGS, fed: process.env.WH_FED, mispriced: process.env.WH_MISPRICED,
   crypto: process.env.WH_CRYPTO, health: process.env.WH_HEALTH,
-  prompt: process.env.WH_ENGAGE, poll: process.env.WH_ENGAGE, wrapup: process.env.WH_ENGAGE };
+  prompt: process.env.WH_ENGAGE, poll: process.env.WH_ENGAGE, wrapup: process.env.WH_ENGAGE, holiday: process.env.WH_ENGAGE };
 
 async function get(url, json) {
   const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(30000) }); // a hung request must not hang the scheduled task
@@ -78,6 +78,7 @@ const q = async (id, n = 5) => (await get(`https://query1.finance.yahoo.com/v1/f
   .finance.result[0].quotes.filter(s => (s.marketCap || 0) > 5e9 && (s.regularMarketPrice || 0) > 5).slice(0, n);
 const line = s => `**${s.symbol}**${s.shortName ? ` · ${s.shortName}` : ''} · $${s.regularMarketPrice.toFixed(2)} (${s.regularMarketChangePercent > 0 ? '+' : ''}${s.regularMarketChangePercent.toFixed(1)}%)`;
 async function movers() {
+  if (HOLIDAYS[today]?.closed) return note('skipped (US market holiday)');
   const up = await q('day_gainers'), down = await q('day_losers');
   await post('movers', { embeds: [{ title: '📊 Market movers (large caps)', color: 0x22c55e,
     fields: [{ name: '🟢 Gainers', value: up.map(line).join('\n') || 'n/a' }, { name: '🔴 Losers', value: down.map(line).join('\n') || 'n/a' }],
@@ -132,6 +133,28 @@ const POLLS = [
   { q: 'How are you feeling about the market right now?', a: ['Bullish', 'Bearish', 'Cautious', 'No view'] },
   { q: 'Which matters more for a new trader?', a: ['Strategy', 'Risk control', 'Mindset'] },
 ];
+// US market holidays (closed:true) plus greeting-only days. Dates are US Eastern. shortcut: hard-coded through 2027, extend each December from the NYSE holiday calendar.
+const HOLIDAYS = {
+  '2026-12-24': { icon: '🎄', title: 'Happy holidays from Blackline Commission', color: 0x16a34a, text: 'Markets close early today at 1 PM ET. Whatever you celebrate, we hope you get some time away from the screen. Thank you for being here.' },
+  '2026-12-25': { closed: 1, icon: '🎄', title: 'Merry Christmas and happy holidays', color: 0xdc2626, text: 'US markets are closed today, so the movers and wrap-up take a break. Enjoy the day with the people who matter. See you next session.' },
+  '2026-12-31': { icon: '🥂', title: 'Happy New Year\'s Eve', color: 0xf59e0b, text: 'One more session, then a fresh calendar. Thank you for a great start to this community. Look back on one lesson from this year and share it below. Stay safe tonight.' },
+  '2027-01-01': { closed: 1, icon: '🎆', title: 'Happy New Year!', color: 0xf59e0b, text: 'US markets are closed for New Year\'s Day. New year, new journal: write down one rule you want to follow in the year ahead and share it below.' },
+  '2027-01-18': { closed: 1, icon: '🕊️', title: 'Martin Luther King Jr. Day', color: 0x3b82f6, text: 'US markets are closed today in observance of Martin Luther King Jr. Day. Wishing everyone a meaningful day. Feeds resume next session.' },
+  '2027-02-15': { closed: 1, icon: '🇺🇸', title: 'Happy Presidents Day', color: 0x3b82f6, text: 'US markets are closed for Presidents Day. Use the day to review your week and plan the next one. Feeds resume next session.' },
+  '2027-03-26': { closed: 1, icon: '🌷', title: 'Good Friday', color: 0x8b5cf6, text: 'US markets are closed for Good Friday. Wishing everyone observing a peaceful weekend, and a restful one to everyone else. Back next session.' },
+  '2027-05-31': { closed: 1, icon: '🎖️', title: 'Memorial Day', color: 0xdc2626, text: 'US markets are closed today for Memorial Day. We remember and thank those who served. Feeds resume next session.' },
+  '2027-06-18': { closed: 1, icon: '✊', title: 'Happy Juneteenth', color: 0x16a34a, text: 'US markets are closed today in observance of Juneteenth. Wishing everyone a thoughtful day. Feeds resume next session.' },
+  '2027-07-05': { closed: 1, icon: '🎆', title: 'Happy Independence Day', color: 0xdc2626, text: 'US markets are closed today for the Independence Day holiday. Enjoy the long weekend. Feeds resume next session.' },
+  '2027-09-06': { closed: 1, icon: '🛠️', title: 'Happy Labor Day', color: 0x3b82f6, text: 'US markets are closed for Labor Day. Take the day off; the charts will still be there tomorrow. Feeds resume next session.' },
+  '2027-11-25': { closed: 1, icon: '🦃', title: 'Happy Thanksgiving', color: 0xea580c, text: 'US markets are closed for Thanksgiving. Thank you to everyone who has made this community what it is. Share one thing you learned this year that you are grateful for.' },
+  '2027-12-24': { closed: 1, icon: '🎄', title: 'Happy holidays from Blackline Commission', color: 0x16a34a, text: 'US markets are closed today for the Christmas holiday. Enjoy time with the people who matter. See you next session.' },
+  '2027-12-31': { icon: '🥂', title: 'Happy New Year\'s Eve', color: 0xf59e0b, text: 'One more session, then a fresh calendar. Thank you for being part of this community. Share one lesson from this year below. Stay safe tonight.' },
+};
+async function holiday() {
+  const h = HOLIDAYS[today];
+  if (!h) return note('no holiday today');
+  await post('holiday', { embeds: [{ title: `${h.icon} ${h.title}`, description: h.text, color: h.color, footer: { text: 'Blackline Commission · Not financial advice' } }] });
+}
 const dayNo = Math.floor((Date.now() - 5 * 36e5) / 864e5);
 async function prompt() {
   await post('prompt', { embeds: [{ title: '💬 Question of the day', description: PROMPTS[dayNo % PROMPTS.length], color: 0x3b82f6,
@@ -142,6 +165,7 @@ async function poll() {
   await post('poll', { poll: { question: { text: p.q }, answers: p.a.map(text => ({ poll_media: { text } })), duration: 24, allow_multiselect: false } });
 }
 async function wrapup() {
+  if (HOLIDAYS[today]?.closed) return note('skipped (US market holiday)');
   const up = await q('day_gainers', 3), down = await q('day_losers', 3);
   await post('wrapup', { embeds: [{ title: '🏁 Week wrapped', color: 0xf59e0b,
     description: 'Another week done. Drop your best call, your worst call and one lesson in <#1584326110026534983>. No judgement, everyone learns here.',
@@ -289,13 +313,13 @@ async function health() {
     footer: { text: 'Based on the log on the PC that runs the feeds. If this stops posting, that PC is off or asleep.' } }] });
 }
 
-const jobs = { news, calendar, movers, polymarket, kalshi, earnings, fed, mispriced, crypto, health, prompt, poll, wrapup };
+const jobs = { news, calendar, movers, polymarket, kalshi, earnings, fed, mispriced, crypto, health, prompt, poll, wrapup, holiday };
 const job = process.argv[2];
 if (!jobs[job]) { console.error('usage: node feeds.js ' + Object.keys(jobs).join('|')); process.exit(2); }
 // One status line per run in feeds.log (headless scheduled runs have no console). shortcut: log never rotates, delete it if it grows.
 const note = s => { if (!process.env.DRY) try { fs.appendFileSync('feeds.log', `[${new Date().toISOString()}] ${job} ${s.replace(/https?:\/\/\S+/g, '<url>')}\n`); } catch {} };
 // Daily feeds have backup cron slots (GitHub drops some schedules): a scheduled run skips if the job already posted today (US Eastern date). Manual runs always post.
-const DAILY = ['movers', 'polymarket', 'kalshi', 'mispriced', 'crypto', 'calendar', 'earnings', 'prompt', 'poll', 'wrapup'], today = new Date(Date.now() - 5 * 36e5).toISOString().slice(0, 10); // US Eastern date (fixed UTC-5; all slots fall well inside one such day)
+const DAILY = ['movers', 'polymarket', 'kalshi', 'mispriced', 'crypto', 'calendar', 'earnings', 'prompt', 'poll', 'wrapup', 'holiday'], today = process.env.TODAY || new Date(Date.now() - 5 * 36e5).toISOString().slice(0, 10); // TODAY=YYYY-MM-DD is for testing only // US Eastern date (fixed UTC-5; all slots fall well inside one such day)
 const dailyFile = 'state-daily.json', daily = fs.existsSync(dailyFile) ? JSON.parse(fs.readFileSync(dailyFile, 'utf8')) : {};
 if (DAILY.includes(job) && process.env.GITHUB_EVENT_NAME === 'schedule' && daily[job] === today) { note('skipped (already posted today)'); process.exit(0); }
 jobs[job]().then(() => { if (DAILY.includes(job) && process.env.GITHUB_ACTIONS && !process.env.DRY) fs.writeFileSync(dailyFile, JSON.stringify({ ...daily, [job]: today })); note('ok'); }).catch(e => { console.error(e.message); note('FAILED ' + e.message); process.exit(1); });
